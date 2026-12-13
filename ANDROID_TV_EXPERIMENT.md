@@ -1,3 +1,3 @@
 # Android TV experimental adaptation
 
-Work in progress. Android 12 or newer is required. TV and D-pad compatibility are not yet tested. The debug build is separately signed and will not replace the original app. Review powerful permissions before granting them.
+The Android TV modifications are stored as a compressed patch and applied by the build workflow. This is work in progress: a TV launcher entry, optional touchscreen, focus styling on home rows, and hiding some phone-only features. Android 12 or newer required. No actual TV or D-pad testing has been performed. Not all screens have been adapted. The debug build is separately signed, has a different application ID and will not update the original app. Review powerful permissions before granting them.
