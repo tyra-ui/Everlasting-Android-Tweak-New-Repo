@@ -1,0 +1,5 @@
+Run: https://github.com/tyra-ui/Everlasting-Android-Tweak-New-Repo/actions/runs/49097523347
+Test step outcome: failure
+APK SHA256:
+1fd43379040f0e1cb56af45417fc1f3d8ec701dbe40387b2e969c28e4adfcf3f  tv-apk/app-debug.apk
+Environment and navigation trace:
