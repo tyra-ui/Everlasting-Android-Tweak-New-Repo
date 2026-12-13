@@ -89,8 +89,8 @@ public final class AudioEffectService extends Service {
                 editor.putInt("eq_center_" + i, center);
                 int stored = prefs.getInt("eq_band_" + i, 0);
                 int level = Math.max(range[0], Math.min(range[1], stored));
-                int result = equalizer.setBandLevel(i, (short) level);
-                if (result != AudioEffect.SUCCESS) throw new IllegalStateException("TV rejected band " + (i + 1) + " (code " + result + ")");
+                // Equalizer.setBandLevel is void; vendor/API failures are reported by runtime exceptions.
+                equalizer.setBandLevel(i, (short) level);
             }
             editor.apply();
             int result = equalizer.setEnabled(true);
