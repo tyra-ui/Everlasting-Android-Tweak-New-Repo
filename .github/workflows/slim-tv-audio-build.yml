@@ -46,8 +46,10 @@ jobs:
           else
             status=$?
             cat "$log"
-            tail -n 30 "$log" >> "$GITHUB_STEP_SUMMARY"
-            details="$(tail -n 20 "$log" | tr '\r\n' '  ' | cut -c1-3500)"
+            tail -n 60 "$log" >> "$GITHUB_STEP_SUMMARY"
+            details="$(grep -E -i 'FAILURE:|What went wrong|Execution failed for task|error:|Could not|Caused by:|> Task .* FAILED' "$log" | tail -n 40)"
+            if [ -z "$details" ]; then details="$(tail -n 50 "$log")"; fi
+            details="$(printf '%s' "$details" | tr '\r\n' '  ' | cut -c1-3500)"
             details="${details//'%'/'%25'}"
             details="${details//$'\r'/'%0D'}"
             details="${details//$'\n'/'%0A'}"
