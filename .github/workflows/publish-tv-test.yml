@@ -1,0 +1,26 @@
+name: Publish TV test APK
+on:
+  push:
+    branches: [android-tv]
+    paths: [.github/workflows/publish-tv-test.yml]
+  workflow_dispatch:
+permissions:
+  contents: write
+  actions: read
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Download the successfully built test APK
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh run download 49094367955 --repo "${{ github.repository }}" --name everlasting-tv-debug --dir tv-apk
+          test -f tv-apk/app-debug.apk
+          mv tv-apk/app-debug.apk tv-apk/Everlasting-TV-test.apk
+      - name: Publish the experimental APK
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create tv-test-1 tv-apk/Everlasting-TV-test.apk --repo "${{ github.repository }}" --target "${{ github.sha }}" --prerelease --title "Experimental Android TV test" --notes "Test build only. Requires Android 12 or newer. Remote navigation and features have not been tested on TV. Independently signed debug build; not an upgrade to the original app."
