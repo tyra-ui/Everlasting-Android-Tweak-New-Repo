@@ -31,7 +31,7 @@ jobs:
         with:
           api-level: 31
           target: android-tv
-          arch: x86_64
+          arch: x86
           profile: tv_1080p
           disable-animations: true
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim
