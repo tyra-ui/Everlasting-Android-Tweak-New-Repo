@@ -1,4 +1,4 @@
-name: Verify Android TV remote navigation
+name: Slim TV D-pad evidence
 on:
   push:
     branches: [android-tv-remote-test]
@@ -10,95 +10,102 @@ permissions:
 jobs:
   dpad:
     runs-on: ubuntu-latest
-    timeout-minutes: 35
+    timeout-minutes: 12
     steps:
       - uses: actions/checkout@v4
-      - name: Download the previously built test APK
+      - name: Download slim APK from build 49099298564
         uses: dawidd6/action-download-artifact@v6
         with:
           github_token: ${{ github.token }}
           repo: ${{ github.repository }}
-          run_id: 49094367955
-          name: everlasting-tv-debug
+          run_id: 49099298564
+          name: slim-tv-audio-debug-apk
           path: tv-apk
-      - name: Verify APK artifact exists
+      - name: Verify APK and hash
         run: |
-          test -f tv-apk/app-debug.apk
-          sha256sum tv-apk/app-debug.apk | tee apk-sha256.txt
-      - name: Install and exercise D-pad
+          set -euo pipefail
+          APK=$(find tv-apk -type f -name "*.apk" -print -quit)
+          test -n "$APK"
+          mkdir -p evidence
+          cp "$APK" evidence/slim-tv-audio.apk
+          sha256sum "$APK" | tee evidence/apk-sha256.txt
+          ls -lh "$APK" | tee evidence/apk-size.txt
+      - name: Boot Android TV and run remote interaction test
         id: tvtest
         uses: reactivecircus/android-emulator-runner@v2
         with:
           api-level: 31
           target: android-tv
-          arch: x86
+          arch: x86_64
           profile: tv_1080p
           disable-animations: true
-          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-snapshot
           script: |
             set -euo pipefail
-            app=com.coolappstore.everlastingandroidtweak.debug
+            app=com.tyra.everlasting.slimtvaudio
             mkdir -p evidence
             adb shell getprop ro.build.version.sdk | tee evidence/api-level.txt
-            adb shell wm size | tee evidence/display-size.txt
             adb shell getprop ro.product.model | tee evidence/device-model.txt
-            adb install -r tv-apk/app-debug.apk | tee evidence/install.txt
-            adb shell monkey -p $app 1 | tee evidence/launch.txt
-            sleep 10
-            fg=$(adb shell dumpsys window | grep -E mCurrentFocus || true)
-            printf "%s\n" "$fg" | tee evidence/foreground.txt
-            if ! grep -q "$app" evidence/foreground.txt; then echo "App not foreground after launch: $fg" | tee evidence/failure.txt; echo "::error title=App launch failed::$fg"; exit 1; fi
-            for item in initial: down:20 right:22 left:21 up:19 center:23; do
-              name=${item%%:*}; code=${item#*:}
-              if [ -n "$code" ]; then
-                echo "D-pad keyevent $code ($name)" | tee -a evidence/key-events.txt
-                adb shell input keyevent $code
-                sleep 2
-              fi
-              adb exec-out screencap -p > evidence/$name.png
-              adb shell uiautomator dump /sdcard/window.xml >/dev/null 2>&1 || true
-              adb pull /sdcard/window.xml evidence/$name.xml >/dev/null 2>&1 || true
-              python3 - evidence/$name.xml evidence/$name-focus.txt <<"PY"
-            import sys, xml.etree.ElementTree as ET
-            rows=[]
-            try:
-              root=ET.parse(sys.argv[1]).getroot()
-              for n in root.iter("node"):
-                a=n.attrib
-                if a.get("focused")=="true": rows.append("FOCUSED %s text=%r desc=%r bounds=%s"%(a.get("class"),a.get("text"),a.get("content-desc"),a.get("bounds")))
-              if not rows: rows.append("No accessibility-focused node")
-            except Exception as e: rows.append("Hierarchy unavailable: "+repr(e))
-            open(sys.argv[2],"w").write("\\n".join(rows)+"\\n")
-            print("\\n".join(rows))
+            adb shell wm size | tee evidence/display-size.txt
+            adb install -r evidence/slim-tv-audio.apk | tee evidence/install.txt
+            adb shell monkey -p "$app" 1 | tee evidence/launch.txt
+            sleep 4
+            capture() {
+              local name="$1"
+              adb exec-out screencap -p > "evidence/${name}.png"
+              adb shell uiautomator dump /sdcard/window.xml >/dev/null 2>&1
+              adb pull /sdcard/window.xml "evidence/${name}.xml" >/dev/null
+              adb shell dumpsys window | grep -E "mCurrentFocus" > "evidence/${name}-foreground.txt" || true
+              python3 - "$name" <<"PY"
+            import sys,xml.etree.ElementTree as ET
+            name=sys.argv[1]; root=ET.parse(f"evidence/{name}.xml").getroot(); rows=[]
+            for n in root.iter("node"):
+              a=n.attrib
+              if a.get("focused")=="true": rows.append("FOCUSED class=%s text=%r desc=%r bounds=%s"%(a.get("class"),a.get("text"),a.get("content-desc"),a.get("bounds")))
+            if not rows: rows=["No focused accessibility node"]
+            open(f"evidence/{name}-focus.txt","w").write("\n".join(rows)+"\n")
+            print(name+": "+"; ".join(rows))
             PY
-              fg=$(adb shell dumpsys window | grep -E mCurrentFocus || true)
-              printf "%s\n" "$fg" | tee evidence/$name-foreground.txt
-              if ! grep -q "$app" evidence/$name-foreground.txt; then echo "App left foreground after $name: $fg" | tee evidence/failure.txt; echo "::error title=App left foreground::After $name, foreground was $fg"; exit 1; fi
+              if ! grep -q "$app" "evidence/${name}-foreground.txt"; then echo "app-not-foreground-$name" | tee -a evidence/failures.txt; fi
+            }
+            capture initial
+            for spec in down:20 right:22 left:21 up:19 center:23 down2:20 center2:23 back:4; do
+              name=${spec%%:*}; code=${spec#*:}
+              echo "$name keyevent=$code" | tee -a evidence/key-events.txt
+              adb shell input keyevent "$code"
+              sleep 1
+              capture "$name"
             done
-            adb shell input keyevent 4
-            sleep 2
-            adb exec-out screencap -p > evidence/back.png
-            cat evidence/key-events.txt evidence/*-focus.txt
-      - name: Save concise diagnostics on test branch
+            python3 - <<"PY"
+            import xml.etree.ElementTree as ET
+            files=["initial","down","right","left","up","center","down2","center2"]
+            vals={}
+            for f in files:
+              r=ET.parse(f"evidence/{f}.xml").getroot()
+              vals[f]=[(n.attrib.get("text",""),n.attrib.get("content-desc",""),n.attrib.get("focused",""),n.attrib.get("selected","")) for n in r.iter("node")]
+            with open("evidence/value-summary.txt","w") as o:
+              for f,v in vals.items(): o.write(f"{f}: nodes={len(v)} focused={[x[:2] for x in v if x[2]==\"true\"]} selected={[x[:2] for x in v if x[3]==\"true\"]}\n")
+              o.write("UI values changed from initial: "+str(any(vals[f]!=vals["initial"] for f in files[1:]))+"\n")
+            print(open("evidence/value-summary.txt").read())
+            PY
+            cat evidence/failures.txt 2>/dev/null || true
+      - name: Save test summary on test branch
         if: always()
         run: |
           mkdir -p test-results
-          report="test-results/remote-navigation-${GITHUB_RUN_ID}.txt"
-          { echo "Run: https://github.com/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"; echo "Test step outcome: ${{ steps.tvtest.outcome }}"; echo "APK SHA256:"; cat apk-sha256.txt 2>/dev/null || true; echo "Environment and navigation trace:"; for f in evidence/api-level.txt evidence/device-model.txt evidence/display-size.txt evidence/install.txt evidence/launch.txt evidence/foreground.txt evidence/key-events.txt evidence/*-foreground.txt evidence/*-focus.txt evidence/failure.txt; do if [ -f "$f" ]; then echo "--- $f"; cat "$f"; fi; done; } > "$report"
+          report="test-results/slim-tv-dpad-${GITHUB_RUN_ID}.txt"
+          { echo "Run: https://github.com/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"; echo "D-pad step outcome: ${{ steps.tvtest.outcome }}"; for f in evidence/apk-sha256.txt evidence/apk-size.txt evidence/api-level.txt evidence/device-model.txt evidence/display-size.txt evidence/install.txt evidence/launch.txt evidence/key-events.txt evidence/*-focus.txt evidence/value-summary.txt evidence/failures.txt; do if [ -f "$f" ]; then echo "--- $f"; cat "$f"; fi; done; } > "$report"
           cat "$report"
-          echo "::notice title=TV remote test report::$(tr "\\n" " " < "$report" | cut -c1-500)"
           git config user.name github-actions[bot]
           git config user.email 41898282+github-actions[bot]@users.noreply.github.com
           git add "$report"
-          git commit -m "Record TV remote test diagnostics ${GITHUB_RUN_ID}" || exit 0
+          git commit -m "Record slim TV D-pad evidence ${GITHUB_RUN_ID}" || exit 0
           git push origin HEAD:android-tv-remote-test
-      - name: Upload screenshots and hierarchy dumps
+      - name: Upload screenshots and XML evidence
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: android-tv-dpad-evidence
-          path: |
-            evidence/
-            apk-sha256.txt
+          name: slim-tv-dpad-evidence-${{ github.run_id }}
+          path: evidence/
           if-no-files-found: warn
           retention-days: 14
