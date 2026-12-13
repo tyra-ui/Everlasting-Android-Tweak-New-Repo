@@ -1,0 +1,32 @@
+name: Publish slim TV audio test APK
+on:
+  push:
+    branches: [slim-tv-audio]
+    paths: [.github/workflows/publish-slim-tv-audio.yml]
+  workflow_dispatch:
+permissions:
+  contents: write
+  actions: read
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Download built APK
+        uses: dawidd6/action-download-artifact@v6
+        with:
+          github_token: ${{ github.token }}
+          repo: ${{ github.repository }}
+          run_id: 49099298564
+          name: slim-tv-audio-debug-apk
+          path: built-apk
+      - name: Verify and publish experimental APK
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          apk=$(find built-apk -type f -name "*.apk" -print -quit)
+          test -n "$apk"
+          echo "1c0c215ca2e30232c524e6f8a0ee314c5431c89677b7ddcb5296ed189f4cf960  $apk" | sha256sum -c -
+          cp "$apk" Everlasting-Slim-TV-Audio.apk
+          gh release create slim-tv-audio-test-1 Everlasting-Slim-TV-Audio.apk --repo "$GITHUB_REPOSITORY" --target f0566828ff344bbd31ee6c754c8564cb527026d4 --prerelease --title "Slim TV Audio experimental test" --notes "Experimental debug build for Android 12 or later. Remote navigation has not been verified. Audio effects and system-wide sound processing depend on the TV and playback path. Start at low volume."
