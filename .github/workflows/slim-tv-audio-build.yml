@@ -1,0 +1,52 @@
+name: Slim TV Audio APK
+
+on:
+  push:
+    branches: [slim-tv-audio]
+    paths:
+      - 'slim-tv-audio/**'
+      - '.github/workflows/slim-tv-audio-build.yml'
+  pull_request:
+    paths:
+      - 'slim-tv-audio/**'
+      - '.github/workflows/slim-tv-audio-build.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  APP_DIR: slim-tv-audio
+
+jobs:
+  debug-apk:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+      - name: Install Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+      - name: Install Android 35 SDK
+        run: sdkmanager "platforms;android-35" "build-tools;35.0.0"
+      - name: Install Gradle 8.9
+        run: |
+          curl --fail --location --retry 3 https://services.gradle.org/distributions/gradle-8.9-bin.zip --output "$RUNNER_TEMP/gradle-8.9-bin.zip"
+          unzip -q "$RUNNER_TEMP/gradle-8.9-bin.zip" -d "$RUNNER_TEMP"
+      - name: Build debug APK
+        working-directory: ${{ env.APP_DIR }}
+        run: |
+          "$RUNNER_TEMP/gradle-8.9/bin/gradle" --no-daemon --stacktrace assembleDebug
+          ls -lh app/build/outputs/apk/debug/app-debug.apk
+          sha256sum app/build/outputs/apk/debug/app-debug.apk
+      - name: Upload debug APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: slim-tv-audio-debug-apk
+          path: slim-tv-audio/app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
+          retention-days: 14
