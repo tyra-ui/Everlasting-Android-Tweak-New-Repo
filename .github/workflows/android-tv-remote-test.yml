@@ -1,0 +1,87 @@
+name: Verify Android TV remote navigation
+on:
+  push:
+    branches: [android-tv-remote-test]
+    paths: [.github/workflows/android-tv-remote-test.yml]
+  workflow_dispatch:
+permissions:
+  actions: read
+  contents: read
+jobs:
+  dpad:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - name: Download the previously built test APK
+        uses: dawidd6/action-download-artifact@v6
+        with:
+          github_token: ${{ github.token }}
+          repo: ${{ github.repository }}
+          run_id: 49094367955
+          name: everlasting-tv-debug
+          path: tv-apk
+      - name: Verify APK package
+        run: |
+          test -f tv-apk/app-debug.apk
+          sha256sum tv-apk/app-debug.apk | tee apk-sha256.txt
+          $ANDROID_HOME/build-tools/36.0.0/aapt dump badging tv-apk/app-debug.apk | tee apk-badging.txt | head -n 5
+          grep -q "package: name=com.coolappstore.everlastingandroidtweak.debug" apk-badging.txt
+      - name: Install and exercise D-pad
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 31
+          target: android-tv
+          arch: x86_64
+          profile: tv_1080p
+          disable-animations: true
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim
+          script: |
+            set -euo pipefail
+            app=com.coolappstore.everlastingandroidtweak.debug
+            mkdir -p evidence
+            adb shell getprop ro.build.version.sdk | tee evidence/api-level.txt
+            adb shell wm size | tee evidence/display-size.txt
+            adb shell getprop ro.product.model | tee evidence/device-model.txt
+            adb install -r tv-apk/app-debug.apk | tee evidence/install.txt
+            adb shell monkey -p $app 1 | tee evidence/launch.txt
+            sleep 10
+            adb shell dumpsys window | grep -E mCurrentFocus | tee evidence/foreground.txt
+            grep -q $app evidence/foreground.txt
+            for item in initial: down:20 right:22 left:21 up:19 center:23; do
+              name=${item%%:*}; code=${item#*:}
+              if [ -n "$code" ]; then
+                echo "D-pad keyevent $code ($name)" | tee -a evidence/key-events.txt
+                adb shell input keyevent $code
+                sleep 2
+              fi
+              adb exec-out screencap -p > evidence/$name.png
+              adb shell uiautomator dump /sdcard/window.xml >/dev/null 2>&1 || true
+              adb pull /sdcard/window.xml evidence/$name.xml >/dev/null 2>&1 || true
+              python3 - evidence/$name.xml <<"PY"
+            import sys, xml.etree.ElementTree as ET
+            try:
+              root=ET.parse(sys.argv[1]).getroot()
+              for n in root.iter("node"):
+                a=n.attrib
+                if a.get("focused")=="true": print("FOCUSED",a.get("class"),repr(a.get("text")),repr(a.get("content-desc")),a.get("bounds"))
+              print("Hierarchy captured")
+            except Exception as e: print("Hierarchy unavailable:",e)
+            PY
+              adb shell dumpsys window | grep -E mCurrentFocus > evidence/$name-foreground.txt || true
+            done
+            adb shell input keyevent 4
+            sleep 2
+            adb exec-out screencap -p > evidence/back.png
+            cat evidence/key-events.txt
+            cat evidence/*-foreground.txt
+      - name: Upload screenshots and hierarchy dumps
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: android-tv-dpad-evidence
+          path: |
+            evidence/
+            apk-sha256.txt
+            apk-badging.txt
+          if-no-files-found: warn
+          retention-days: 14
