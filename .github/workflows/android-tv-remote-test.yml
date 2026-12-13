@@ -6,12 +6,13 @@ on:
   workflow_dispatch:
 permissions:
   actions: read
-  contents: read
+  contents: write
 jobs:
   dpad:
     runs-on: ubuntu-latest
     timeout-minutes: 35
     steps:
+      - uses: actions/checkout@v4
       - name: Download the previously built test APK
         uses: dawidd6/action-download-artifact@v6
         with:
@@ -25,6 +26,7 @@ jobs:
           test -f tv-apk/app-debug.apk
           sha256sum tv-apk/app-debug.apk | tee apk-sha256.txt
       - name: Install and exercise D-pad
+        id: tvtest
         uses: reactivecircus/android-emulator-runner@v2
         with:
           api-level: 31
@@ -43,8 +45,9 @@ jobs:
             adb install -r tv-apk/app-debug.apk | tee evidence/install.txt
             adb shell monkey -p $app 1 | tee evidence/launch.txt
             sleep 10
-            adb shell dumpsys window | grep -E mCurrentFocus | tee evidence/foreground.txt
-            grep -q $app evidence/foreground.txt
+            fg=$(adb shell dumpsys window | grep -E mCurrentFocus || true)
+            printf "%s\n" "$fg" | tee evidence/foreground.txt
+            if ! grep -q "$app" evidence/foreground.txt; then echo "App not foreground after launch: $fg" | tee evidence/failure.txt; echo "::error title=App launch failed::$fg"; exit 1; fi
             for item in initial: down:20 right:22 left:21 up:19 center:23; do
               name=${item%%:*}; code=${item#*:}
               if [ -n "$code" ]; then
@@ -55,23 +58,40 @@ jobs:
               adb exec-out screencap -p > evidence/$name.png
               adb shell uiautomator dump /sdcard/window.xml >/dev/null 2>&1 || true
               adb pull /sdcard/window.xml evidence/$name.xml >/dev/null 2>&1 || true
-              python3 - evidence/$name.xml <<"PY"
+              python3 - evidence/$name.xml evidence/$name-focus.txt <<"PY"
             import sys, xml.etree.ElementTree as ET
+            rows=[]
             try:
               root=ET.parse(sys.argv[1]).getroot()
               for n in root.iter("node"):
                 a=n.attrib
-                if a.get("focused")=="true": print("FOCUSED",a.get("class"),repr(a.get("text")),repr(a.get("content-desc")),a.get("bounds"))
-              print("Hierarchy captured")
-            except Exception as e: print("Hierarchy unavailable:",e)
+                if a.get("focused")=="true": rows.append("FOCUSED %s text=%r desc=%r bounds=%s"%(a.get("class"),a.get("text"),a.get("content-desc"),a.get("bounds")))
+              if not rows: rows.append("No accessibility-focused node")
+            except Exception as e: rows.append("Hierarchy unavailable: "+repr(e))
+            open(sys.argv[2],"w").write("\\n".join(rows)+"\\n")
+            print("\\n".join(rows))
             PY
-              adb shell dumpsys window | grep -E mCurrentFocus > evidence/$name-foreground.txt || true
+              fg=$(adb shell dumpsys window | grep -E mCurrentFocus || true)
+              printf "%s\n" "$fg" | tee evidence/$name-foreground.txt
+              if ! grep -q "$app" evidence/$name-foreground.txt; then echo "App left foreground after $name: $fg" | tee evidence/failure.txt; echo "::error title=App left foreground::After $name, foreground was $fg"; exit 1; fi
             done
             adb shell input keyevent 4
             sleep 2
             adb exec-out screencap -p > evidence/back.png
-            cat evidence/key-events.txt
-            cat evidence/*-foreground.txt
+            cat evidence/key-events.txt evidence/*-focus.txt
+      - name: Save concise diagnostics on test branch
+        if: always()
+        run: |
+          mkdir -p test-results
+          report="test-results/remote-navigation-${GITHUB_RUN_ID}.txt"
+          { echo "Run: https://github.com/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"; echo "Test step outcome: ${{ steps.tvtest.outcome }}"; echo "APK SHA256:"; cat apk-sha256.txt 2>/dev/null || true; echo "Environment and navigation trace:"; for f in evidence/api-level.txt evidence/device-model.txt evidence/display-size.txt evidence/install.txt evidence/launch.txt evidence/foreground.txt evidence/key-events.txt evidence/*-foreground.txt evidence/*-focus.txt evidence/failure.txt; do if [ -f "$f" ]; then echo "--- $f"; cat "$f"; fi; done; } > "$report"
+          cat "$report"
+          echo "::notice title=TV remote test report::$(tr "\\n" " " < "$report" | cut -c1-500)"
+          git config user.name github-actions[bot]
+          git config user.email 41898282+github-actions[bot]@users.noreply.github.com
+          git add "$report"
+          git commit -m "Record TV remote test diagnostics ${GITHUB_RUN_ID}" || exit 0
+          git push origin HEAD:android-tv-remote-test
       - name: Upload screenshots and hierarchy dumps
         if: always()
         uses: actions/upload-artifact@v4
