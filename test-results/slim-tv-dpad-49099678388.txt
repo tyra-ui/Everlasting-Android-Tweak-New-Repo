@@ -1,0 +1,6 @@
+Run: https://github.com/tyra-ui/Everlasting-Android-Tweak-New-Repo/actions/runs/49099678388
+D-pad step outcome: failure
+--- evidence/apk-sha256.txt
+1c0c215ca2e30232c524e6f8a0ee314c5431c89677b7ddcb5296ed189f4cf960  tv-apk/app-debug.apk
+--- evidence/apk-size.txt
+-rw-rw-rw- 1 runner runner 27K Dec 13 10:38 tv-apk/app-debug.apk
